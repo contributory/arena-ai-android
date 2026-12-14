@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Keep the signed-in session (WebView cookies + web storage) and the
+         remembered scroll positions across a reinstall / device restore. -->
+    <include
+        domain="root"
+        path="app_webview/Default/Cookies" />
+    <include
+        domain="root"
+        path="app_webview/Default/Local Storage/" />
+    <include
+        domain="root"
+        path="app_webview/Default/Session Storage/" />
+    <include
+        domain="root"
+        path="app_webview/Default/IndexedDB/" />
+    <include
+        domain="root"
+        path="app_webview/Default/databases/" />
+    <include
+        domain="sharedpref"
+        path="." />
+</full-backup-content>

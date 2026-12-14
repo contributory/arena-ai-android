@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      Everything the app shows is the website itself: the window has no title bar,
+      no action bar and no transition preview. The status and navigation bars are
+      transparent so the page colour paints edge to edge, while MainActivity keeps
+      the page content inside the system bar safe area.
+
+      A few attributes are newer than minSdk 24; they are simply ignored on older
+      platforms (tools:ignore) - no runtime effect below their API level.
+    -->
+    <style name="Theme.Arena.Base" parent="android:Theme.Material.NoActionBar" tools:ignore="NewApi">
+        <item name="android:windowBackground">@color/window_bg</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowShowWallpaper">false</item>
+    </style>
+
+    <style name="Theme.Arena" parent="Theme.Arena.Base" />
+
+</resources>

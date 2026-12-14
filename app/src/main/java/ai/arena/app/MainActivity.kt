@@ -1,0 +1,697 @@
+package ai.arena.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+
+/**
+ * The entire UI is https://arena.ai/ rendered edge to edge.
+ *
+ * - Status bar and navigation bar are transparent; the page colour is painted behind them.
+ * - The WebView lives inside a container that is padded by the system bar / cutout /
+ *   keyboard insets, so web content never slides under the bars (no "safe area" overflow).
+ * - Cookies, localStorage, IndexedDB, service workers and the HTTP cache stay in the app's
+ *   private WebView profile, so the session survives restarts.
+ * - The last URL and the scroll position (including inner scroll containers) are restored.
+ */
+class MainActivity : ComponentActivity(), BridgeHost {
+
+    private lateinit var root: FrameLayout
+    private lateinit var content: FrameLayout
+    private lateinit var webView: WebView
+    private lateinit var store: SessionStore
+    private lateinit var bridge: Bridge
+
+    private var documentScript: ScriptHandler? = null
+    private var docScriptSupported = false
+    private var fallbackInjected = false
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPermissionRequest: PermissionRequest? = null
+
+    private var barColor: Int = 0
+    private var restoredUrl: String? = null
+    private var mainFrameRetries = 0
+    private var offlineShown = false
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = pendingFileCallback
+            pendingFileCallback = null
+            if (callback == null) return@registerForActivityResult
+            val uris = try {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            } catch (_: Throwable) {
+                null
+            }
+            callback.onReceiveValue(uris)
+        }
+
+    private val mediaPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val request = pendingPermissionRequest
+            pendingPermissionRequest = null
+            if (request == null) return@registerForActivityResult
+
+            val granted = mutableListOf<String>()
+            if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                isGranted(Manifest.permission.RECORD_AUDIO)
+            ) {
+                granted += PermissionRequest.RESOURCE_AUDIO_CAPTURE
+            }
+            if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                isGranted(Manifest.permission.CAMERA)
+            ) {
+                granted += PermissionRequest.RESOURCE_VIDEO_CAPTURE
+            }
+            try {
+                if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+            } catch (t: Throwable) {
+                Log.w(TAG, "Cannot answer permission request", t)
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        store = SessionStore(this)
+        bridge = Bridge(this)
+
+        root = FrameLayout(this)
+        content = FrameLayout(this)
+        root.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setContentView(root)
+
+        configureWindow()
+        applyBarsColor(ContextCompat.getColor(this, R.color.window_bg))
+        installInsetsHandling()
+
+        webView = createWebView()
+        content.addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        val savedWebState = savedInstanceState?.getBundle(KEY_WEB_STATE)
+        val restoredState = savedWebState?.let { runCatching { webView.restoreState(it) }.getOrNull() }
+        if (restoredState == null) {
+            webView.loadUrl(initialUrl())
+        } else {
+            webView.url?.let(::onVisitedUrl)
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    persistSession()
+                    finish()
+                }
+            }
+        })
+    }
+
+    // ---------------------------------------------------------------- window chrome
+
+    @Suppress("DEPRECATION")
+    private fun configureWindow() {
+        // Modern devices: draw edge to edge and inset the web content ourselves so the
+        // page background paints behind the transparent system bars.
+        // Older devices (API 24-29) cannot report keyboard insets while edge to edge, so
+        // they keep the classic fit-system-windows layout, which also gives the safe area.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        } else {
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
+
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.navigationBarDividerColor = Color.TRANSPARENT
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // No grey scrim behind transparent bars (Android 10+ "contrast enforcement").
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+    }
+
+    private fun installInsetsHandling() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.updatePadding(
+                left = bars.left,
+                top = bars.top,
+                right = bars.right,
+                bottom = maxOf(bars.bottom, ime.bottom)
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun applyBarsColor(color: Int) {
+        if (color == barColor) return
+        barColor = color
+        root.setBackgroundColor(color)
+        window.setBackgroundDrawable(ColorDrawable(color))
+        applyIconAppearance(darkPage = ColorUtils.calculateLuminance(color) < 0.45)
+    }
+
+    private fun applyIconAppearance(darkPage: Boolean) {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !darkPage
+        controller.isAppearanceLightNavigationBars = !darkPage
+    }
+
+    // ---------------------------------------------------------------- web view
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(): WebView {
+        val view = WebView(this)
+        view.setBackgroundColor(Color.TRANSPARENT)
+        view.isVerticalScrollBarEnabled = false
+        view.isHorizontalScrollBarEnabled = false
+        view.overScrollMode = View.OVER_SCROLL_NEVER
+
+        with(view.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            textZoom = 100
+            mediaPlaybackRequiresUserGesture = true
+            javaScriptCanOpenWindowsAutomatically = true
+            // Everything must stay inside this one WebView: no popup windows.
+            setSupportMultipleWindows(false)
+            allowContentAccess = true
+            allowFileAccess = true
+            setGeolocationEnabled(false)
+            userAgentString = chromeLikeUserAgent(userAgentString)
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            // The site ships its own light/dark theme; never let WebView invert it.
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, false)
+        }
+
+        view.webViewClient = SiteClient()
+        view.webChromeClient = SiteChromeClient()
+        view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            enqueueDownload(url, userAgent, contentDisposition, mimeType)
+        }
+
+        installBridge(view)
+        installDocumentScript(view)
+
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+        return view
+    }
+
+    /**
+     * WebView identifies itself with "; wv" and "Version/4.0", which many sites treat as an
+     * embedded browser (and refuse logins). Reporting the plain Chrome UA avoids that.
+     * Set [NORMALIZE_USER_AGENT] to false to send the untouched WebView UA.
+     */
+    private fun chromeLikeUserAgent(defaultUserAgent: String): String {
+        if (!NORMALIZE_USER_AGENT) return defaultUserAgent
+        return defaultUserAgent
+            .replace("; wv", "")
+            .replace(" Version/4.0", "")
+    }
+
+    private fun installBridge(view: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(
+                view,
+                BRIDGE_NAME,
+                SITE_ORIGINS,
+                object : WebViewCompat.WebMessageListener {
+                    override fun onPostMessage(
+                        webView: WebView,
+                        message: WebMessageCompat,
+                        sourceOrigin: Uri,
+                        isMainFrame: Boolean,
+                        replyProxy: JavaScriptReplyProxy
+                    ) {
+                        if (!isMainFrame) return
+                        val data = message.data ?: return
+                        bridge.handle(data, sourceOrigin)
+                    }
+                }
+            )
+        } else {
+            view.addJavascriptInterface(LegacyBridge(), LEGACY_BRIDGE_NAME)
+        }
+    }
+
+    private fun installDocumentScript(view: WebView) {
+        docScriptSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        documentScript = if (docScriptSupported) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(view, InjectedScripts.DOCUMENT_START, SITE_ORIGINS)
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    private inner class LegacyBridge {
+        @JavascriptInterface
+        fun postMessage(json: String) {
+            // JavascriptInterface calls arrive on a background thread.
+            runOnUiThread { bridge.handle(json, null) }
+        }
+    }
+
+    // ---------------------------------------------------------------- session
+
+    private fun initialUrl(): String {
+        intent?.data?.let { uri ->
+            if (uri.scheme == "http" || uri.scheme == "https") return uri.toString()
+        }
+        return store.lastUrl() ?: BASE_URL
+    }
+
+    private fun onVisitedUrl(url: String) {
+        if (!url.startsWith("http")) return
+        store.saveLastUrl(url)
+        maybeRestorePosition(url)
+    }
+
+    private fun maybeRestorePosition(url: String) {
+        // Guard: don't try to restore before the page actually has the injected script. On modern
+        // WebViews it runs at document start; on the fallback path it is injected in onPageFinished,
+        // which is also when we get a chance to run the restore.
+        if (!docScriptSupported && !fallbackInjected) return
+
+        val key = url.substringBefore('#')
+        if (restoredUrl == key) return
+        val saved = store.scrollFor(url) ?: store.scrollFor(key) ?: return
+        restoredUrl = key
+        val script = "(function(){try{window.__arena&&window.__arena.restore&&window.__arena.restore(" +
+            saved.toString() +
+            ");}catch(e){}})();"
+        runCatching { webView.evaluateJavascript(script, null) }
+    }
+
+    private fun persistSession() {
+        runCatching { webView.evaluateJavascript(InjectedScripts.REPORT_NOW, null) }
+        runCatching { CookieManager.getInstance().flush() }
+    }
+
+    /** The WebView keeps cookies/HTML cache on disk; flush() guarantees cookies hit the disk. */
+    private fun persistCookies() {
+        runCatching { CookieManager.getInstance().flush() }
+    }
+
+    override fun onPause() {
+        persistSession()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        persistCookies()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        persistSession()
+        val webState = Bundle()
+        runCatching { webView.saveState(webState) }
+        outState.putBundle(KEY_WEB_STATE, webState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { uri ->
+            val scheme = uri.scheme
+            if (scheme == "http" || scheme == "https") webView.loadUrl(uri.toString())
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { documentScript?.remove() }
+        documentScript = null
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        runCatching { webView.destroy() }
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- bridge host
+
+    override fun currentPageUrl(): String? = webView.url
+
+    override fun onBridgeUrl(url: String) {
+        store.saveLastUrl(url)
+    }
+
+    override fun onBridgeScroll(url: String, y: Float, x: Float, scrollers: JSONArray) {
+        store.saveScroll(url, y, x, scrollers)
+    }
+
+    override fun onBridgeTheme(scheme: String, background: String, themeColor: String) {
+        val color = CssColor.parse(background) ?: CssColor.parse(themeColor)
+        if (color != null) {
+            applyBarsColor(color)
+        } else {
+            applyIconAppearance(darkPage = scheme.equals("dark", ignoreCase = true))
+        }
+    }
+
+    override fun onBridgeReload() {
+        if (!offlineShown) webView.reload()
+    }
+
+    // ---------------------------------------------------------------- navigation
+
+    private inner class SiteClient : WebViewClient() {
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+            openOutsideWebView(request.url)
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+            openOutsideWebView(Uri.parse(url))
+
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            restoredUrl = null
+            mainFrameRetries = 0
+            offlineShown = false
+            fallbackInjected = false
+            if (!docScriptSupported) {
+                // Fallback for WebViews without DOCUMENT_START_SCRIPT support.
+                runCatching { view.evaluateJavascript(InjectedScripts.DOCUMENT_START, null) }
+            }
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            onVisitedUrl(url)
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            mainFrameRetries = 0
+            offlineShown = false
+            if (!docScriptSupported) {
+                // Re-inject for WebViews without DOCUMENT_START_SCRIPT support; now the script is
+                // guaranteed to exist, so the restore that follows can run.
+                runCatching { view.evaluateJavascript(InjectedScripts.DOCUMENT_START, null) }
+                fallbackInjected = true
+            }
+            onVisitedUrl(url)
+            runCatching {
+                view.evaluateJavascript(
+                    "(function(){try{window.__arena&&window.__arena.reportAll&&window.__arena.reportAll();}catch(e){}})();",
+                    null
+                )
+            }
+            persistCookies()
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            onVisitedUrl(url)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError
+        ) {
+            if (!request.isForMainFrame) return
+            val failedUrl = request.url.toString()
+            if (!failedUrl.startsWith("http")) return
+            val code = error.errorCode
+            if (code == WebViewClient.ERROR_UNSUPPORTED_SCHEME || code == WebViewClient.ERROR_UNKNOWN) return
+
+            Log.w(TAG, "Main frame failed ($code) for $failedUrl")
+            if (mainFrameRetries < MAX_MAIN_FRAME_RETRIES) {
+                mainFrameRetries++
+                root.postDelayed({
+                    if (!isFinishing && !isDestroyed) webView.loadUrl(failedUrl)
+                }, 700L * mainFrameRetries)
+                return
+            }
+            showOfflinePage()
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
+            Log.e(TAG, "SSL error ${error.primaryError} for ${error.url}")
+            handler.cancel()
+            if (!error.url.isNullOrEmpty() && isSiteHost(Uri.parse(error.url).host)) {
+                showOfflinePage()
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            val target = view.url ?: store.lastUrl() ?: BASE_URL
+            val crashed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || detail.didCrash()
+            Log.e(TAG, "WebView renderer gone (crashed=$crashed); rebuilding for $target")
+            rebuildWebView(target)
+            return true
+        }
+    }
+
+    private inner class SiteChromeClient : WebChromeClient() {
+
+        override fun onShowFileChooser(
+            webView: WebView,
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: FileChooserParams
+        ): Boolean {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = filePathCallback
+            return try {
+                fileChooserLauncher.launch(fileChooserParams.createIntent())
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "Cannot open the file picker", t)
+                pendingFileCallback = null
+                filePathCallback.onReceiveValue(null)
+                false
+            }
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val wanted = mutableListOf<String>()
+            request.resources.forEach { resource ->
+                when (resource) {
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> wanted += Manifest.permission.RECORD_AUDIO
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> wanted += Manifest.permission.CAMERA
+                }
+            }
+            if (wanted.isEmpty()) {
+                request.deny()
+                return
+            }
+            val missing = wanted.filterNot(::isGranted)
+            if (missing.isEmpty()) {
+                grantMedia(request)
+            } else {
+                pendingPermissionRequest = request
+                mediaPermissionLauncher.launch(missing.toTypedArray())
+            }
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String,
+            callback: GeolocationPermissions.Callback
+        ) {
+            callback.invoke(origin, false, false)
+        }
+
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: android.os.Message
+        ): Boolean = false
+
+        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "console: ${consoleMessage.message()} @${consoleMessage.lineNumber()}")
+            }
+            return true
+        }
+    }
+
+    private fun grantMedia(request: PermissionRequest) {
+        val granted = request.resources.filter {
+            when (it) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> isGranted(Manifest.permission.RECORD_AUDIO)
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> isGranted(Manifest.permission.CAMERA)
+                else -> false
+            }
+        }
+        try {
+            if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cannot answer media permission request", t)
+        }
+    }
+
+    private fun isGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun rebuildWebView(targetUrl: String) {
+        val old = webView
+        content.removeView(old)
+        runCatching { documentScript?.remove() }
+        documentScript = null
+        restoredUrl = null
+        runCatching { old.destroy() }
+
+        webView = createWebView()
+        content.addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        webView.loadUrl(targetUrl)
+    }
+
+    private fun showOfflinePage() {
+        if (offlineShown) return
+        offlineShown = true
+        mainFrameRetries = 0
+        runCatching {
+            webView.loadDataWithBaseURL(BASE_URL, OfflinePage.html(), "text/html", "utf-8", BASE_URL)
+        }
+    }
+
+    /** Non-web schemes (mailto:, tel:, intent:, ...) go to the system; http(s) stays in-app. */
+    private fun openOutsideWebView(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme == "http" || scheme == "https") return false
+        // Let WebView handle special URLs (blobs/data URIs may be used by the site for PDFs, etc.)
+        if (scheme == "blob" || scheme == "data" || scheme == "about") return false
+        // Block file: and javascript: for security.
+        if (scheme == "file" || scheme == "javascript") return true
+
+        return try {
+            val intent = if (scheme == "intent") {
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+            } else {
+                Intent(Intent.ACTION_VIEW, uri)
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No app handles $uri")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cannot open $uri", t)
+            true
+        }
+    }
+
+    private fun enqueueDownload(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (!url.startsWith("http")) {
+            Log.w(TAG, "Download scheme not supported: $url")
+            return
+        }
+        val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        runCatching {
+            val request = DownloadManager.Request(Uri.parse(url))
+                .setTitle(fileName)
+                .setMimeType(mimeType)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(true)
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName)
+            userAgent?.let { request.addRequestHeader("User-Agent", it) }
+            CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            manager.enqueue(request)
+        }.onFailure { Log.e(TAG, "Download failed", it) }
+    }
+
+    private fun isSiteHost(host: String?): Boolean {
+        val value = host?.lowercase() ?: return false
+        return value == "arena.ai" || value.endsWith(".arena.ai")
+    }
+
+    private companion object {
+        const val TAG = "Arena"
+        const val BASE_URL = "https://arena.ai/"
+        const val BRIDGE_NAME = "ArenaHost"
+        const val LEGACY_BRIDGE_NAME = "ArenaNative"
+        const val KEY_WEB_STATE = "web_state"
+        const val MAX_MAIN_FRAME_RETRIES = 2
+        const val NORMALIZE_USER_AGENT = true
+
+        val SITE_ORIGINS = setOf("https://arena.ai", "https://*.arena.ai")
+    }
+}

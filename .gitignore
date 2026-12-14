@@ -1,0 +1,24 @@
+# Build output
+/build/
+/app/build/
+.gradle/
+local.properties
+
+# Signing material – never commit
+.env
+keystore.properties
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+captures/
+
+# Python tooling
+__pycache__/
+*.pyc
+
+# Local HTTP download dir (APK được tải lên GitHub Release, không commit)
+/download/
