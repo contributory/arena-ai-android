@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Parcel
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -51,6 +52,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
+import java.io.File
 
 /**
  * The entire UI is https://arena.ai/ rendered edge to edge.
@@ -136,7 +138,11 @@ class MainActivity : ComponentActivity(), BridgeHost {
         webView = createWebView()
         content.addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
+        // Restore the full back/forward history (not just the last URL) so the system back
+        // button keeps walking the site's real pages across app restarts instead of stopping
+        // at a single frozen page from the previous session.
         val savedWebState = savedInstanceState?.getBundle(KEY_WEB_STATE)
+            ?: restoreNavigationState()
         val restoredState = savedWebState?.let { runCatching { webView.restoreState(it) }.getOrNull() }
         if (restoredState == null) {
             webView.loadUrl(initialUrl())
@@ -384,8 +390,46 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
     override fun onPause() {
         persistSession()
+        saveNavigationState()
         super.onPause()
     }
+
+    /** Persists the WebView back/forward history so it survives a process restart. */
+    private fun saveNavigationState() {
+        if (!::webView.isInitialized) return
+        runCatching {
+            val bundle = Bundle()
+            if (webView.saveState(bundle) == null) return
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(bundle)
+                val bytes = parcel.marshall()
+                val tmp = File(filesDir, "$HISTORY_FILE.tmp")
+                tmp.writeBytes(bytes)
+                val dst = File(filesDir, HISTORY_FILE)
+                if (dst.exists()) dst.delete()
+                if (!tmp.renameTo(dst)) tmp.copyTo(dst, overwrite = true)
+            } finally {
+                parcel.recycle()
+            }
+        }.onFailure { Log.w(TAG, "saveNavigationState failed", it) }
+    }
+
+    /** Reads the persisted back/forward history, if any (returns null when absent/corrupt). */
+    private fun restoreNavigationState(): Bundle? = runCatching {
+        val file = File(filesDir, HISTORY_FILE)
+        if (!file.exists()) return@runCatching null
+        val bytes = file.readBytes()
+        if (bytes.isEmpty()) return@runCatching null
+        val parcel = Parcel.obtain()
+        try {
+            parcel.unmarshall(bytes, 0, bytes.size)
+            parcel.setDataPosition(0)
+            parcel.readBundle(MainActivity::class.java.classLoader)
+        } finally {
+            parcel.recycle()
+        }
+    }.onFailure { Log.w(TAG, "restoreNavigationState failed", it) }.getOrNull()
 
     override fun onStop() {
         super.onStop()
@@ -759,6 +803,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
         const val BRIDGE_NAME = "ArenaHost"
         const val LEGACY_BRIDGE_NAME = "ArenaNative"
         const val KEY_WEB_STATE = "web_state"
+        const val HISTORY_FILE = "web_history.bundle"
         const val MAX_MAIN_FRAME_RETRIES = 2
         const val NORMALIZE_USER_AGENT = true
         const val CHROME_PACKAGE = "com.android.chrome"

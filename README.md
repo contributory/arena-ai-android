@@ -15,6 +15,9 @@ nội dung web tràn viền.
   các thanh**.
 - **Khôi phục đúng chỗ đang đọc.** Lần mở sau, app mở lại đúng URL cuối cùng và cuộn về
   đúng vị trí cũ (kể cả các khung cuộn lồng nhau bên trong trang như danh sách hội thoại).
+- **Nút Back đi theo lịch sử thật của trang.** Lịch sử điều hướng (back/forward) của WebView
+  được lưu xuống đĩa và khôi phục khi mở lại app, nên nút Back luôn lùi về trang trước đó của
+  website thay vì chỉ dừng ở một trang bị "đóng băng" từ phiên trước.
 - **Giữ đăng nhập & bộ nhớ đệm.** Cookie, localStorage, IndexedDB và cache HTTP nằm trong
   profile WebView riêng của app, được giữ qua các lần khởi động lại. Cookie được `flush()`
   xuống đĩa khi app rời foreground để không mất phiên đăng nhập.
