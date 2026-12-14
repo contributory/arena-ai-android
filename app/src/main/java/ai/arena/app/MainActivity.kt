@@ -83,6 +83,9 @@ class MainActivity : ComponentActivity(), BridgeHost {
     private var mainFrameRetries = 0
     private var offlineShown = false
 
+    /** Set when Back has nowhere left to go and we navigate to the homepage to become the root. */
+    private var resetHistoryAfterHome = false
+
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val callback = pendingFileCallback
@@ -154,6 +157,11 @@ class MainActivity : ComponentActivity(), BridgeHost {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) {
                     webView.goBack()
+                } else if (!isAtHome()) {
+                    // Out of history: make the arena.ai homepage the final stop (and the root
+                    // of the stack) instead of quitting on some intermediate page.
+                    resetHistoryAfterHome = true
+                    webView.loadUrl(BASE_URL)
                 } else {
                     persistSession()
                     finish()
@@ -528,6 +536,11 @@ class MainActivity : ComponentActivity(), BridgeHost {
         override fun onPageFinished(view: WebView, url: String) {
             mainFrameRetries = 0
             offlineShown = false
+            if (resetHistoryAfterHome && isAtHome()) {
+                // Homepage is now loaded; drop everything behind it so the next Back exits.
+                resetHistoryAfterHome = false
+                runCatching { view.clearHistory() }
+            }
             if (!docScriptSupported) {
                 // Re-inject for WebViews without DOCUMENT_START_SCRIPT support; now the script is
                 // guaranteed to exist, so the restore that follows can run.
@@ -790,6 +803,14 @@ class MainActivity : ComponentActivity(), BridgeHost {
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             manager.enqueue(request)
         }.onFailure { Log.e(TAG, "Download failed", it) }
+    }
+
+    /** True when the WebView is on the arena.ai homepage (root path of the site). */
+    private fun isAtHome(): Boolean {
+        val uri = webView.url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return false
+        if (!isSiteHost(uri.host)) return false
+        val path = uri.path
+        return path.isNullOrEmpty() || path == "/"
     }
 
     private fun isSiteHost(host: String?): Boolean {
