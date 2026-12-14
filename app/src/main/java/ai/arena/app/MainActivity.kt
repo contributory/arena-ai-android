@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -255,6 +256,15 @@ class MainActivity : ComponentActivity(), BridgeHost {
             userAgentString = chromeLikeUserAgent(userAgentString)
         }
 
+        // Keep the login alive: accept first- and third-party cookies (Google/SSO flows and
+        // cross-subdomain auth rely on them) so the session is not dropped after a while.
+        runCatching {
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(view, true)
+            }
+        }
+
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             // The site ships its own light/dark theme; never let WebView invert it.
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(view.settings, false)
@@ -382,6 +392,15 @@ class MainActivity : ComponentActivity(), BridgeHost {
         persistCookies()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // The OS may reclaim the WebView's renderer while we sit in the background; flush
+        // cookies whenever the UI is hidden so the session is on disk before that happens.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            persistCookies()
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         persistSession()
@@ -436,12 +455,16 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
     private inner class SiteClient : WebViewClient() {
 
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-            openOutsideWebView(request.url)
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            // Only main-frame navigations are routed. Sub-resources and embedded iframes
+            // (e.g. the OAuth account chooser) keep loading inside the WebView untouched.
+            if (!request.isForMainFrame) return false
+            return handleNavigation(request.url)
+        }
 
         @Suppress("OVERRIDE_DEPRECATION")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
-            openOutsideWebView(Uri.parse(url))
+            handleNavigation(Uri.parse(url))
 
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             restoredUrl = null
@@ -625,7 +648,54 @@ class MainActivity : ComponentActivity(), BridgeHost {
         }
     }
 
-    /** Non-web schemes (mailto:, tel:, intent:, ...) go to the system; http(s) stays in-app. */
+    /**
+     * Routes a main-frame navigation:
+     * - arena.ai (and subdomains) stay inside the app.
+     * - Identity-provider hosts (Google/Apple sign-in) also stay inside the app, because an
+     *   OAuth session completed in another browser would not be shared with this WebView.
+     * - Every other http(s) link is handed off to Chrome so the site never traps the user.
+     * - Non-web schemes are handled by [openOutsideWebView].
+     */
+    private fun handleNavigation(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme == "http" || scheme == "https") {
+            val host = uri.host?.lowercase()
+            if (isSiteHost(host) || isAuthHost(host)) return false // keep in the WebView
+            return openInBrowser(uri)
+        }
+        return openOutsideWebView(uri)
+    }
+
+    /** Opens an external link in Chrome (preferred) or the user's default browser. */
+    private fun openInBrowser(uri: Uri): Boolean {
+        val generic = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val chrome = Intent(generic).setPackage(CHROME_PACKAGE)
+        val canOpenChrome = runCatching {
+            packageManager.resolveActivity(chrome, 0) != null
+        }.getOrDefault(false)
+        return try {
+            startActivity(if (canOpenChrome) chrome else generic)
+            true
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No browser handles $uri; keeping it in the WebView")
+            false
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cannot open browser for $uri", t)
+            false
+        }
+    }
+
+    /**
+     * Sign-in providers that must never be redirected to an external browser: the login
+     * must complete inside our WebView so the resulting session cookie lands in our profile.
+     */
+    private fun isAuthHost(host: String?): Boolean {
+        val h = host?.lowercase() ?: return false
+        if (isSiteHost(h)) return false
+        return AUTH_HOSTS.any { h == it || h.endsWith(".$it") }
+    }
+
+    /** Non-web schemes (mailto:, tel:, intent:, ...) go to the system. */
     private fun openOutsideWebView(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme == "http" || scheme == "https") return false
@@ -691,7 +761,21 @@ class MainActivity : ComponentActivity(), BridgeHost {
         const val KEY_WEB_STATE = "web_state"
         const val MAX_MAIN_FRAME_RETRIES = 2
         const val NORMALIZE_USER_AGENT = true
+        const val CHROME_PACKAGE = "com.android.chrome"
 
         val SITE_ORIGINS = setOf("https://arena.ai", "https://*.arena.ai")
+
+        /**
+         * Sign-in providers kept inside the WebView (never bounced to Chrome). Broad enough to
+         * cover Google's account/consent screens and Apple sign-in, so an OAuth round-trip can
+         * finish here and leave its session cookie in this app's profile.
+         */
+        val AUTH_HOSTS = setOf(
+            "accounts.google.com",
+            "accounts.youtube.com",
+            "consent.google.com",
+            "myaccount.google.com",
+            "appleid.apple.com",
+        )
     }
 }

@@ -25,6 +25,7 @@ object InjectedScripts {
   var THEME_THROTTLE_MS = 250;
   var URL_POLL_MS = 1200;
   var RESTORE_TIMEOUT_MS = 4200;
+  var PERSIST_SESSION_STORAGE = true;
 
   var scrollTimer = 0;
   var themeTimer = 0;
@@ -33,6 +34,68 @@ object InjectedScripts {
   var lastUrl = location.href;
   var restoreToken = 0;
   var userInteracted = false;
+
+  // ---------------------------------------------------------------- session persistence
+  // Android throws away sessionStorage when it reclaims the WebView renderer after the app sits
+  // in the background for a long time. SPAs like arena.ai may keep an auth/session token there,
+  // so a still-valid cookie session gets "lost" and the user is asked to log in again. Mirror
+  // sessionStorage into localStorage (which survives the process) and restore it on a fresh
+  // document, so returning to the app keeps the user signed in.
+  if (PERSIST_SESSION_STORAGE) {
+    try {
+      var SS_PREFIX = '__arena_ss__:';
+      var SS_INDEX = '__arena_ss_index__';
+      var ss = W.sessionStorage;
+      var ls = W.localStorage;
+
+      var clearMirror = function () {
+        try {
+          var raw = ls.getItem(SS_INDEX);
+          if (raw) {
+            var keys = JSON.parse(raw) || [];
+            for (var i = 0; i < keys.length; i++) {
+              try { ls.removeItem(SS_PREFIX + keys[i]); } catch (e) {}
+            }
+          }
+          ls.removeItem(SS_INDEX);
+        } catch (e) {}
+      };
+
+      var saveSession = function () {
+        try {
+          if (!ss.length) { clearMirror(); return; }
+          var keys = [];
+          for (var i = 0; i < ss.length; i++) {
+            var k = ss.key(i);
+            keys.push(k);
+            try { ls.setItem(SS_PREFIX + k, ss.getItem(k)); } catch (e) {}
+          }
+          ls.setItem(SS_INDEX, JSON.stringify(keys));
+        } catch (e) {}
+      };
+
+      var restoreSession = function () {
+        try {
+          if (ss.length) return; // the site already populated it; leave it alone
+          var raw = ls.getItem(SS_INDEX);
+          if (!raw) return;
+          var keys = JSON.parse(raw) || [];
+          for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var v = ls.getItem(SS_PREFIX + k);
+            if (v != null) { try { ss.setItem(k, v); } catch (e) {} }
+          }
+        } catch (e) {}
+      };
+
+      restoreSession();
+      W.addEventListener('pagehide', saveSession);
+      W.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') saveSession();
+      });
+      W.setInterval(saveSession, 4000);
+    } catch (e) {}
+  }
 
   function bridgeTarget() {
     try {

@@ -23,6 +23,15 @@ nội dung web tràn viền.
   (sáng/tối) cho dễ đọc, tự thích ứng theme sáng/tối của trang.
 - **Trang offline thân thiện.** Khi mất mạng, app tự thử lại vài lần rồi hiển thị trang
   "Không có kết nối" (bằng tiếng Việt) ngay trong WebView; tự tải lại khi có mạng trở lại.
+- **Link ngoài mở bằng Chrome.** Mọi liên kết trỏ ra ngoài arena.ai được đẩy sang Chrome (hoặc
+  trình duyệt mặc định) thay vì mở trong app. Riêng các trang **đăng nhập** (Google/Apple) được
+  giữ lại trong WebView để phiên đăng nhập được lưu vào app — xem mục "Đăng nhập" bên dưới.
+- **Theo chế độ tối/sáng của hệ thống.** Theme có `isLightTheme` theo ngày/đêm nên WebView báo
+  đúng `prefers-color-scheme`; arena.ai tự chuyển giao diện sáng/tối, kéo theo màu thanh trạng
+  thái/điều hướng, đúng theo cài đặt hệ thống.
+- **Giữ đăng nhập khi treo nền lâu.** Chấp nhận cookie bên thứ ba, flush cookie khi ẩn UI
+  (`onTrimMemory`), và sao lưu `sessionStorage` sang `localStorage` để phiên không mất khi hệ
+  thống thu hồi tiến trình WebView lúc app ở nền lâu.
 
 ## Yêu cầu để build
 
@@ -99,6 +108,10 @@ Mở `app/src/main/java/ai/arena/app/MainActivity.kt`:
 - **Bật/tắt giả lập User-Agent Chrome:** hằng `NORMALIZE_USER_AGENT`. Mặc định `true` để bỏ
   dấu hiệu WebView (`; wv`, `Version/4.0`) — nhiều site chặn đăng nhập khi thấy user-agent
   của WebView. Đặt `false` để gửi nguyên user-agent gốc.
+- **Danh sách host đăng nhập giữ trong app:** sửa `AUTH_HOSTS` trong `MainActivity.kt`.
+  Mọi host khác (không thuộc arena.ai) sẽ mở bằng Chrome.
+- **Tắt sao lưu sessionStorage:** đặt `PERSIST_SESSION_STORAGE = false` trong
+  `InjectedScripts.kt` (mặc định bật, giúp không bị đăng xuất khi app ở nền lâu).
 - **Sao lưu dữ liệu phiên:** xem `app/src/main/res/xml/backup_rules.xml` (Android ≤ 11) và
   `data_extraction_rules.xml` (Android 12+). Đã cấu hình sẵn để giữ cookie/localStorage/
   IndexedDB và SharedPreferences khi cài lại hoặc chuyển máy.
@@ -131,9 +144,13 @@ chạm/cuộn.
 - **Cloudflare:** arena.ai được bảo vệ bởi Cloudflare. Trên thiết bị thật, thử thách
   Cloudflare có thể xuất hiện và thường tự giải sau khi qua JavaScript challenge. App không
   can thiệp gì vào trang nên hành vi giống hệt trình duyệt.
-- **Đăng nhập Google/OAuth:** đăng nhập qua Google có thể bị từ chối trong WebView nhúng
-  (chính sách của Google với embedded browser). Nếu gặp, hãy đăng nhập bằng
-  email/mật khẩu nếu site hỗ trợ, hoặc mở liên kết đăng nhập ra trình duyệt ngoài.
+- **Đăng nhập Google/OAuth:** để giữ phiên đăng nhập trong app, các trang đăng nhập Google/Apple
+  (`accounts.google.com`, `consent.google.com`, `myaccount.google.com`, `appleid.apple.com`…)
+  được **giữ trong WebView** thay vì đẩy sang Chrome — vì phiên tạo trong Chrome sẽ **không**
+  dùng chung với app. Tuy nhiên Google đôi khi vẫn chặn đăng nhập trong "embedded browser"
+  (báo "This browser or app may not be secure"). Nếu gặp, hãy đăng nhập bằng email/mật khẩu nếu
+  site hỗ trợ. App đã chuẩn hoá User-Agent giống Chrome để giảm bị chặn.
+  (Danh sách host đăng nhập nằm ở `AUTH_HOSTS` trong `MainActivity.kt`.)
 - Ứng dụng chưa được chạy thử trên thiết bị/emulator trong môi trường build hiện tại (không
   có system image); phần build và cấu hình manifest đã được kiểm tra tự động.
 

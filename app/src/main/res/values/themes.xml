@@ -10,7 +10,10 @@
       A few attributes are newer than minSdk 24; they are simply ignored on older
       platforms (tools:ignore) - no runtime effect below their API level.
     -->
-    <style name="Theme.Arena.Base" parent="android:Theme.Material.NoActionBar" tools:ignore="NewApi">
+    <style name="Theme.Arena.Base" parent="android:Theme.Material.Light.NoActionBar" tools:ignore="NewApi">
+        <!-- WebView derives prefers-color-scheme (which arena.ai uses for its own light/dark
+             theme) from this attribute. Day mode => light. -->
+        <item name="android:isLightTheme" tools:ignore="NewApi">true</item>
         <item name="android:windowBackground">@color/window_bg</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
