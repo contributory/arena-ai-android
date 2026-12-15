@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
     private var backLongPressHandled = false
     private val backLongPressRunnable = Runnable {
         backLongPressHandled = true
-        runCatching { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+        runCatching { webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
         reloadCurrentPage()
     }
 
@@ -554,12 +554,18 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
     /** Navigates to the arena.ai homepage without adding a history entry (becomes the root). */
     private fun goHomeAsRoot() {
+        val before = webView.url
         val js = "try{location.replace('$BASE_URL');}catch(e){}"
-        runCatching { webView.evaluateJavascript(js, null) }.onFailure {
-            // JS unavailable: fall back to a normal load and drop the history behind it.
-            runCatching { webView.loadUrl(BASE_URL) }
-            root.postDelayed({ runCatching { webView.clearHistory() } }, 900L)
-        }
+        runCatching { webView.evaluateJavascript(js, null) }
+        // The site is a single-page app: location.replace() rewrites the current entry, so the
+        // homepage ends up with nothing behind it. If JS cannot run at all (error page, dead
+        // renderer) the URL never changes — detect that and fall back to a plain load.
+        root.postDelayed({
+            if (!isAtHome() && webView.url == before) {
+                runCatching { webView.loadUrl(BASE_URL) }
+                root.postDelayed({ runCatching { webView.clearHistory() } }, 1500L)
+            }
+        }, 1500L)
     }
 
     /** Persists the WebView back/forward history so it survives a process restart. */
