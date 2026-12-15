@@ -28,7 +28,11 @@ web UI — no address bar, no toolbar, no app dialogs — just the web content, 
 - **Back follows the site's real history.** The WebView's back/forward history is saved to disk and
   restored on launch, so Back always goes to the site's previous page instead of stopping at a
   single "frozen" page from the last session. When history is exhausted, Back goes to the
-  **arena.ai homepage**; only from the homepage does Back close the app.
+  **arena.ai homepage** (as the root); only from the homepage does Back close the app.
+- **Long-press Back to reload.** Holding the Back button (hardware / 3-button navigation) reloads
+  the current page — a manual escape hatch for when a live connection died and the page is stuck
+  even though the site did not reconnect on its own. (Gesture navigation has no "hold"; the app
+  also reloads automatically on network changes — see below.)
 - **Keeps you logged in & keeps the cache.** Cookies, localStorage, IndexedDB and the HTTP cache
   live in the app's private WebView profile and survive restarts. Cookies are `flush()`ed to disk
   when the app leaves the foreground so the session isn't lost.

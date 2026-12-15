@@ -18,9 +18,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Parcel
 import android.os.SystemClock
 import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -88,8 +92,19 @@ class MainActivity : ComponentActivity(), BridgeHost {
     private var mainFrameRetries = 0
     private var offlineShown = false
 
-    /** Set when Back has nowhere left to go and we navigate to the homepage to become the root. */
-    private var resetHistoryAfterHome = false
+    // Back behaves like a browser: walk the real history, then land on the arena.ai homepage
+    // (as the root, so nothing sits behind it), and only then exit the app.
+    private var atHomeBottom = false
+
+    // Long-press the Back button reloads the current page (a manual escape hatch for when the
+    // page is stuck / the site did not reconnect on its own).
+    private val backKeyHandler = Handler(Looper.getMainLooper())
+    private var backLongPressHandled = false
+    private val backLongPressRunnable = Runnable {
+        backLongPressHandled = true
+        runCatching { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+        reloadCurrentPage()
+    }
 
     /** True when the last main-frame load failed (network error), until a page loads again. */
     private var lastMainFrameError = false
@@ -177,13 +192,20 @@ class MainActivity : ComponentActivity(), BridgeHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) {
+                    atHomeBottom = false
                     webView.goBack()
-                } else if (!isAtHome()) {
-                    // Out of history: make the arena.ai homepage the final stop (and the root
-                    // of the stack) instead of quitting on some intermediate page.
-                    resetHistoryAfterHome = true
-                    webView.loadUrl(BASE_URL)
+                } else if (isAtHome()) {
+                    // Already on the homepage with nothing behind it: quit.
+                    persistSession()
+                    finish()
+                } else if (!atHomeBottom) {
+                    // Out of history on some intermediate page: go to the arena.ai homepage as the
+                    // root. location.replace() rewrites the current entry instead of pushing a new
+                    // one, so the homepage becomes a dead end and the next Back exits.
+                    atHomeBottom = true
+                    goHomeAsRoot()
                 } else {
+                    // We already tried to reach the homepage; never loop — just exit.
                     persistSession()
                     finish()
                 }
@@ -499,6 +521,47 @@ class MainActivity : ComponentActivity(), BridgeHost {
         }
     }
 
+    // ---------------------------------------------------------------- back button
+
+    /**
+     * Back is handled here at the key level so a short press walks the history (via the
+     * OnBackPressedCallback) while a long press reloads the current page. This only fires for the
+     * hardware / 3-button Back key; gesture navigation has no "hold" and is handled by the callback.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.repeatCount == 0) {
+                backLongPressHandled = false
+                backKeyHandler.postDelayed(backLongPressRunnable, BACK_LONG_PRESS_MS)
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            backKeyHandler.removeCallbacks(backLongPressRunnable)
+            if (backLongPressHandled) {
+                backLongPressHandled = false
+                return true // long press already reloaded; swallow the release
+            }
+            onBackPressedDispatcher.onBackPressed() // short press → normal back
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    /** Navigates to the arena.ai homepage without adding a history entry (becomes the root). */
+    private fun goHomeAsRoot() {
+        val js = "try{location.replace('$BASE_URL');}catch(e){}"
+        runCatching { webView.evaluateJavascript(js, null) }.onFailure {
+            // JS unavailable: fall back to a normal load and drop the history behind it.
+            runCatching { webView.loadUrl(BASE_URL) }
+            root.postDelayed({ runCatching { webView.clearHistory() } }, 900L)
+        }
+    }
+
     /** Persists the WebView back/forward history so it survives a process restart. */
     private fun saveNavigationState() {
         if (!::webView.isInitialized) return
@@ -638,11 +701,6 @@ class MainActivity : ComponentActivity(), BridgeHost {
             // A real page finished loading: clear the "broken" flag. The built-in offline page
             // also fires this, so guard on offlineActive to keep the error state for recovery.
             if (!offlineActive) lastMainFrameError = false
-            if (resetHistoryAfterHome && isAtHome()) {
-                // Homepage is now loaded; drop everything behind it so the next Back exits.
-                resetHistoryAfterHome = false
-                runCatching { view.clearHistory() }
-            }
             if (!docScriptSupported) {
                 // Re-inject for WebViews without DOCUMENT_START_SCRIPT support; now the script is
                 // guaranteed to exist, so the restore that follows can run.
@@ -937,6 +995,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
         const val HISTORY_FILE = "web_history.bundle"
         const val MAX_MAIN_FRAME_RETRIES = 2
         const val BACKGROUND_RELOAD_MS = 1500L
+        const val BACK_LONG_PRESS_MS = 550L
         const val NORMALIZE_USER_AGENT = true
         const val CHROME_PACKAGE = "com.android.chrome"
 
