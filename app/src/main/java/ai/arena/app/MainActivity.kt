@@ -10,11 +10,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Parcel
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -86,6 +91,20 @@ class MainActivity : ComponentActivity(), BridgeHost {
     /** Set when Back has nowhere left to go and we navigate to the homepage to become the root. */
     private var resetHistoryAfterHome = false
 
+    /** True when the last main-frame load failed (network error), until a page loads again. */
+    private var lastMainFrameError = false
+
+    /** True while the built-in offline page is on screen (survives that page's own reload). */
+    private var offlineActive = false
+
+    // Connectivity monitoring so the app reconnects on its own, the way Chrome does, instead of
+    // leaving a dead page (or the site's own error screen) after a brief network drop / handover.
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var isPaused = false
+    private var pausedAt = 0L
+    private var networkChangedWhileAway = false
+
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val callback = pendingFileCallback
@@ -140,6 +159,8 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
         webView = createWebView()
         content.addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        installNetworkMonitoring()
 
         // Restore the full back/forward history (not just the last URL) so the system back
         // button keeps walking the site's real pages across app restarts instead of stopping
@@ -396,10 +417,86 @@ class MainActivity : ComponentActivity(), BridgeHost {
         runCatching { CookieManager.getInstance().flush() }
     }
 
+    // ---------------------------------------------------------------- connectivity
+
+    /**
+     * Watches the system connectivity. After a genuine drop (or a Wi-Fi/data handover) the
+     * WebView's sockets and the site's live connection can die silently, leaving the page stuck
+     * with its own error screen. Chrome recovers because the user hits reload; here we retry for
+     * them: when the network comes back — or when we return to the foreground after the network
+     * changed underneath us — we reload the current page so the site reconnects on its own.
+     */
+    private fun installNetworkMonitoring() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        connectivityManager = cm
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                runOnUiThread {
+                    if (isPaused) {
+                        networkChangedWhileAway = true
+                    } else if ((offlineActive || lastMainFrameError) && isNetworkAvailable()) {
+                        reloadCurrentPage()
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                runOnUiThread {
+                    if (isPaused) networkChangedWhileAway = true
+                }
+            }
+        }
+        val registered = runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess ||
+            runCatching {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(request, callback)
+            }.isSuccess
+        if (registered) networkCallback = callback
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val cm = connectivityManager ?: return true
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull() ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Reloads the current page from the network so the site re-establishes its connection. */
+    private fun reloadCurrentPage() {
+        if (!::webView.isInitialized) return
+        val target = when {
+            offlineActive -> store.lastUrl() ?: BASE_URL
+            else -> webView.url?.takeIf { it.startsWith("http") } ?: (store.lastUrl() ?: BASE_URL)
+        }
+        offlineActive = false
+        lastMainFrameError = false
+        restoredUrl = null
+        runCatching { webView.loadUrl(target) }
+    }
+
     override fun onPause() {
+        isPaused = true
+        pausedAt = SystemClock.elapsedRealtime()
         persistSession()
         saveNavigationState()
         super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isPaused = false
+        val away = SystemClock.elapsedRealtime() - pausedAt
+        val changed = networkChangedWhileAway
+        networkChangedWhileAway = false
+        if ((offlineActive || lastMainFrameError) && isNetworkAvailable()) {
+            // The page is known to be broken and the network is back: retry immediately.
+            reloadCurrentPage()
+        } else if (changed && away > BACKGROUND_RELOAD_MS && isNetworkAvailable()) {
+            // We were in the background long enough for the site's live connection to die while
+            // the network changed underneath us; reload so it reconnects, the way Chrome would.
+            reloadCurrentPage()
+        }
     }
 
     /** Persists the WebView back/forward history so it survives a process restart. */
@@ -471,6 +568,8 @@ class MainActivity : ComponentActivity(), BridgeHost {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { cb -> connectivityManager?.let { runCatching { it.unregisterNetworkCallback(cb) } } }
+        networkCallback = null
         runCatching { documentScript?.remove() }
         documentScript = null
         (webView.parent as? ViewGroup)?.removeView(webView)
@@ -536,6 +635,9 @@ class MainActivity : ComponentActivity(), BridgeHost {
         override fun onPageFinished(view: WebView, url: String) {
             mainFrameRetries = 0
             offlineShown = false
+            // A real page finished loading: clear the "broken" flag. The built-in offline page
+            // also fires this, so guard on offlineActive to keep the error state for recovery.
+            if (!offlineActive) lastMainFrameError = false
             if (resetHistoryAfterHome && isAtHome()) {
                 // Homepage is now loaded; drop everything behind it so the next Back exits.
                 resetHistoryAfterHome = false
@@ -573,6 +675,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
             if (code == WebViewClient.ERROR_UNSUPPORTED_SCHEME || code == WebViewClient.ERROR_UNKNOWN) return
 
             Log.w(TAG, "Main frame failed ($code) for $failedUrl")
+            lastMainFrameError = true
             if (mainFrameRetries < MAX_MAIN_FRAME_RETRIES) {
                 mainFrameRetries++
                 root.postDelayed({
@@ -699,6 +802,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
     private fun showOfflinePage() {
         if (offlineShown) return
         offlineShown = true
+        offlineActive = true
         mainFrameRetries = 0
         runCatching {
             webView.loadDataWithBaseURL(BASE_URL, OfflinePage.html(), "text/html", "utf-8", BASE_URL)
@@ -717,7 +821,13 @@ class MainActivity : ComponentActivity(), BridgeHost {
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme == "http" || scheme == "https") {
             val host = uri.host?.lowercase()
-            if (isSiteHost(host) || isAuthHost(host)) return false // keep in the WebView
+            if (isSiteHost(host) || isAuthHost(host)) {
+                // A real navigation is starting (user tapped a link / the offline "retry" link),
+                // so drop the offline/error state and let this load run normally.
+                offlineActive = false
+                lastMainFrameError = false
+                return false // keep in the WebView
+            }
             return openInBrowser(uri)
         }
         return openOutsideWebView(uri)
@@ -826,6 +936,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
         const val KEY_WEB_STATE = "web_state"
         const val HISTORY_FILE = "web_history.bundle"
         const val MAX_MAIN_FRAME_RETRIES = 2
+        const val BACKGROUND_RELOAD_MS = 1500L
         const val NORMALIZE_USER_AGENT = true
         const val CHROME_PACKAGE = "com.android.chrome"
 

@@ -27,6 +27,10 @@ nội dung web tràn viền.
   (sáng/tối) cho dễ đọc, tự thích ứng theme sáng/tối của trang.
 - **Trang offline thân thiện.** Khi mất mạng, app tự thử lại vài lần rồi hiển thị trang
   "Không có kết nối" (bằng tiếng Việt) ngay trong WebView; tự tải lại khi có mạng trở lại.
+- **Tự kết nối lại như Chrome.** App theo dõi trạng thái mạng của hệ thống. Khi mạng trở lại
+  (hoặc khi quay lại app sau khi mạng đã đổi lúc đang ở nền), app tự tải lại trang để website
+  tự kết nối lại — thay vì để trang "chết" hoặc hiện màn hình lỗi của chính website cho tới khi
+  bạn tự refresh.
 - **Link ngoài mở bằng Chrome.** Mọi liên kết trỏ ra ngoài arena.ai được đẩy sang Chrome (hoặc
   trình duyệt mặc định) thay vì mở trong app. Riêng các trang **đăng nhập** (Google/Apple) được
   giữ lại trong WebView để phiên đăng nhập được lưu vào app — xem mục "Đăng nhập" bên dưới.
