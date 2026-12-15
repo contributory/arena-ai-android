@@ -1,168 +1,183 @@
-# Arena AI cho Android
+# Arena AI for Android (unofficial web wrapper)
 
-Ứng dụng Android bọc trang web **https://arena.ai/** thành một app riêng: mở lên là thấy
-đúng giao diện web, không có thanh địa chỉ, không toolbar, không dialog của app — chỉ có
-nội dung web tràn viền.
+> **This is NOT an official app.**
+>
+> This is an **unofficial, personal project** and is **not affiliated with, endorsed by, sponsored
+> by, or supported by Arena.ai** in any way. It is nothing more than a thin **WebView wrapper**
+> around the public website **https://arena.ai/**. The app does **not** reimplement, modify, bundle,
+> or redistribute any of Arena.ai's source code, assets, or data — it only renders the public web
+> UI inside a WebView, exactly as a browser would.
+>
+> All trademarks, logos, content, and services are the property of their respective owners. Use at
+> your own risk; the author is not responsible for any account, data, or other consequences.
 
-## Tính năng
+An Android app that wraps **https://arena.ai/** into a native shell: launch it and you see the real
+web UI — no address bar, no toolbar, no app dialogs — just the web content, edge to edge.
 
-- **Chỉ hiển thị website.** Toàn bộ UI là WebView chứa arena.ai. Không action bar, không
-  địa chỉ, không nút điều hướng của app. Các liên kết ngoài (mailto:, tel:, intent:…) được
-  đẩy sang app hệ thống; liên kết web vẫn ở lại trong app.
-- **Edge-to-edge có vùng an toàn.** Thanh trạng thái và thanh điều hướng trong suốt, màu nền
-  trang được tô phía sau chúng. Nội dung web được đẩy vào trong vùng an toàn (status bar,
-  navigation bar, tai thỏ/display cutout, bàn phím) nên **không bao giờ trượt xuống dưới
-  các thanh**.
-- **Khôi phục đúng chỗ đang đọc.** Lần mở sau, app mở lại đúng URL cuối cùng và cuộn về
-  đúng vị trí cũ (kể cả các khung cuộn lồng nhau bên trong trang như danh sách hội thoại).
-- **Nút Back đi theo lịch sử thật của trang.** Lịch sử điều hướng (back/forward) của WebView
-  được lưu xuống đĩa và khôi phục khi mở lại app, nên nút Back luôn lùi về trang trước đó của
-  website thay vì chỉ dừng ở một trang bị "đóng băng" từ phiên trước. Khi đã hết lịch sử, Back
-  sẽ đưa về **trang chủ arena.ai**; chỉ khi đang ở trang chủ thì Back mới thoát app.
-- **Giữ đăng nhập & bộ nhớ đệm.** Cookie, localStorage, IndexedDB và cache HTTP nằm trong
-  profile WebView riêng của app, được giữ qua các lần khởi động lại. Cookie được `flush()`
-  xuống đĩa khi app rời foreground để không mất phiên đăng nhập.
-- **Màu thanh theo trang.** App đọc màu nền thực tế của trang (`getComputedStyle(body)`) và
-  `theme-color` để tô nền thanh trạng thái/điều hướng, đồng thời đổi màu icon thanh
-  (sáng/tối) cho dễ đọc, tự thích ứng theme sáng/tối của trang.
-- **Trang offline thân thiện.** Khi mất mạng, app tự thử lại vài lần rồi hiển thị trang
-  "Không có kết nối" (bằng tiếng Việt) ngay trong WebView; tự tải lại khi có mạng trở lại.
-- **Tự kết nối lại như Chrome.** App theo dõi trạng thái mạng của hệ thống. Khi mạng trở lại
-  (hoặc khi quay lại app sau khi mạng đã đổi lúc đang ở nền), app tự tải lại trang để website
-  tự kết nối lại — thay vì để trang "chết" hoặc hiện màn hình lỗi của chính website cho tới khi
-  bạn tự refresh.
-- **Link ngoài mở bằng Chrome.** Mọi liên kết trỏ ra ngoài arena.ai được đẩy sang Chrome (hoặc
-  trình duyệt mặc định) thay vì mở trong app. Riêng các trang **đăng nhập** (Google/Apple) được
-  giữ lại trong WebView để phiên đăng nhập được lưu vào app — xem mục "Đăng nhập" bên dưới.
-- **Theo chế độ tối/sáng của hệ thống.** Theme có `isLightTheme` theo ngày/đêm nên WebView báo
-  đúng `prefers-color-scheme`; arena.ai tự chuyển giao diện sáng/tối, kéo theo màu thanh trạng
-  thái/điều hướng, đúng theo cài đặt hệ thống.
-- **Giữ đăng nhập khi treo nền lâu.** Chấp nhận cookie bên thứ ba, flush cookie khi ẩn UI
-  (`onTrimMemory`), và sao lưu `sessionStorage` sang `localStorage` để phiên không mất khi hệ
-  thống thu hồi tiến trình WebView lúc app ở nền lâu.
+## Features
 
-## Yêu cầu để build
+- **Website only.** The whole UI is a WebView showing arena.ai. No action bar, no address bar, no
+  app navigation buttons. External links (`mailto:`, `tel:`, `intent:`…) are handed to the system
+  apps; web links stay in the app.
+- **Edge-to-edge with a safe area.** The status bar and navigation bar are transparent and the
+  page background is painted behind them. Web content is inset into the safe area (status bar,
+  navigation bar, display cutout, keyboard) so it **never slides under the bars**.
+- **Restores where you left off.** On the next launch the app reopens the last URL and scrolls back
+  to the previous position (including nested scroll containers inside the page, such as a
+  conversation list).
+- **Back follows the site's real history.** The WebView's back/forward history is saved to disk and
+  restored on launch, so Back always goes to the site's previous page instead of stopping at a
+  single "frozen" page from the last session. When history is exhausted, Back goes to the
+  **arena.ai homepage**; only from the homepage does Back close the app.
+- **Keeps you logged in & keeps the cache.** Cookies, localStorage, IndexedDB and the HTTP cache
+  live in the app's private WebView profile and survive restarts. Cookies are `flush()`ed to disk
+  when the app leaves the foreground so the session isn't lost.
+- **Bars follow the page color.** The app reads the page's real background color
+  (`getComputedStyle(body)`) and `theme-color` to paint the status/navigation bar background, and
+  flips the bar icon color (light/dark) for readability, adapting to the page's light/dark theme.
+- **Friendly offline page.** When the connection drops, the app retries a few times and then shows a
+  "Không có kết nối" (no connection) page in Vietnamese right inside the WebView; it reloads
+  automatically when the network comes back.
+- **Reconnects like Chrome.** The app watches the system connectivity. When the network returns (or
+  when you come back to the app after the network changed while it was in the background) it reloads
+  the page so the site reconnects on its own — instead of leaving the page dead or stuck on the
+  site's own error screen until you refresh manually.
+- **External links open in Chrome.** Any link pointing outside arena.ai is handed to Chrome (or the
+  default browser) instead of opening in the app. **Sign-in** pages (Google/Apple) stay inside the
+  WebView so the login session is kept in the app — see "Sign-in" below.
+- **Follows the system dark/light mode.** The theme sets `isLightTheme` per day/night so the WebView
+  reports the correct `prefers-color-scheme`; arena.ai switches its light/dark UI accordingly, and
+  the status/navigation bar colors follow, matching the system setting.
+- **Stays logged in after long backgrounding.** Accepts third-party cookies, flushes cookies when
+  the UI is hidden (`onTrimMemory`), and mirrors `sessionStorage` into `localStorage` so the session
+  survives when the OS reclaims the WebView process while the app sits in the background.
 
-- **JDK 17+** (đã test với JDK 25).
-- **Android SDK** với `compileSdk 36` và build-tools tương ứng
-  (`ANDROID_HOME` hoặc `local.properties` trỏ tới SDK).
-- Kết nối mạng lần đầu để Gradle tải dependency và Gradle distribution.
+## Build requirements
+
+- **JDK 17+** (tested with JDK 25).
+- **Android SDK** with `compileSdk 36` and the matching build-tools (`ANDROID_HOME` or
+  `local.properties` pointing to the SDK).
+- Network access on first build so Gradle can download dependencies and the Gradle distribution.
 
 ## Build
 
-Dùng Gradle wrapper có sẵn:
+Use the bundled Gradle wrapper:
 
 ```bash
 ./gradlew :app:assembleDebug
 ```
 
-APK debug tạo ra tại:
+The debug APK is written to:
 
 ```
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Cài thử lên máy/emulator đang kết nối:
+Install it on a connected device/emulator:
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-> APK debug có `applicationId` là `ai.arena.app.debug` (thêm hậu tố `.debug`) để cài song
-> song với bản release. Bản release dùng `ai.arena.app`.
+> The debug APK uses `applicationId` `ai.arena.app.debug` (`.debug` suffix) so it can be installed
+> alongside the release build. The release build uses `ai.arena.app`.
 
-### Bản release (có ký)
+### Signed release build
 
-Thông tin ký nằm trong file `.env` ở thư mục gốc dự án (`.env` đã được `.gitignore`,
-**không commit**):
+Signing configuration lives in a `.env` file at the project root (`.env` is `.gitignore`d and
+**must not be committed**):
 
 ```dotenv
 APP_ID=ai.arena.app
 APP_VERSION_CODE=1
 APP_VERSION_NAME=1.0.0
 
-KEYSTORE_FILE=release.jks          # tương đối so với gốc dự án, hoặc đường dẫn tuyệt đối
-KEYSTORE_PASSWORD=REDACTED
+KEYSTORE_FILE=release.jks          # relative to the project root, or an absolute path
+KEYSTORE_PASSWORD=change-me
 KEY_ALIAS=arena
-KEY_PASSWORD=REDACTED
+KEY_PASSWORD=change-me
 ```
 
-Rồi build:
+Then build:
 
 ```bash
 ./gradlew :app:assembleRelease
 ```
 
-APK đã ký nằm tại `app/build/outputs/apk/release/app-release.apk`. Kiểm tra chữ ký:
+The signed APK is written to `app/build/outputs/apk/release/app-release.apk`. Verify the signature:
 
 ```bash
 $ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs \
     app/build/outputs/apk/release/app-release.apk
 ```
 
-> **Giữ `release.jks` và mật khẩu cẩn thận.** Mất keystore hoặc mật khẩu thì không thể
-> phát hành bản cập nhật cho những máy đã cài app (Android từ chối cập nhật khác chữ ký).
-> Keystore hiện tại: RSA 4096-bit, PKCS12, hạn 10000 ngày, `CN=Arena AI, O=Arena, C=VN`.
+> **Keep `release.jks` and its passwords safe.** Losing the keystore or its password means you can no
+> longer publish updates to devices that already installed the app (Android refuses updates signed
+> with a different key). The current keystore is RSA 4096-bit, PKCS12, valid for 10000 days.
 
-Nếu không có `.env`, release build ra APK **chưa ký** — dùng bản debug để chạy thử.
+Without a `.env`, the release build produces an **unsigned** APK — use the debug build to try it.
 
-## Tùy chỉnh
+## Customization
 
-Mở `app/src/main/java/ai/arena/app/MainActivity.kt`:
+Open `app/src/main/java/ai/arena/app/MainActivity.kt`:
 
-- **Đổi URL gốc:** hằng `BASE_URL` trong `companion object` (mặc định `https://arena.ai/`).
-  Nhớ cập nhật cả `SITE_ORIGINS` và bộ lọc host (`isSiteHost`, `Bridge.isSiteUrl`,
-  `AndroidManifest.xml`) nếu đổi sang tên miền khác.
-- **Bật/tắt giả lập User-Agent Chrome:** hằng `NORMALIZE_USER_AGENT`. Mặc định `true` để bỏ
-  dấu hiệu WebView (`; wv`, `Version/4.0`) — nhiều site chặn đăng nhập khi thấy user-agent
-  của WebView. Đặt `false` để gửi nguyên user-agent gốc.
-- **Danh sách host đăng nhập giữ trong app:** sửa `AUTH_HOSTS` trong `MainActivity.kt`.
-  Mọi host khác (không thuộc arena.ai) sẽ mở bằng Chrome.
-- **Tắt sao lưu sessionStorage:** đặt `PERSIST_SESSION_STORAGE = false` trong
-  `InjectedScripts.kt` (mặc định bật, giúp không bị đăng xuất khi app ở nền lâu).
-- **Sao lưu dữ liệu phiên:** xem `app/src/main/res/xml/backup_rules.xml` (Android ≤ 11) và
-  `data_extraction_rules.xml` (Android 12+). Đã cấu hình sẵn để giữ cookie/localStorage/
-  IndexedDB và SharedPreferences khi cài lại hoặc chuyển máy.
+- **Change the root URL:** the `BASE_URL` constant in the `companion object` (default
+  `https://arena.ai/`). Remember to also update `SITE_ORIGINS`, the host filter (`isSiteHost`,
+  `Bridge.isSiteUrl`, `AndroidManifest.xml`) if you switch to a different domain.
+- **Toggle the Chrome User-Agent spoofing:** the `NORMALIZE_USER_AGENT` constant. Defaults to `true`
+  to strip the WebView markers (`; wv`, `Version/4.0`) — many sites block logins when they see a
+  WebView user-agent. Set it to `false` to send the original user-agent.
+- **Sign-in hosts kept in the app:** edit `AUTH_HOSTS` in `MainActivity.kt`. Every other host (not
+  part of arena.ai) opens in Chrome.
+- **Disable the sessionStorage mirror:** set `PERSIST_SESSION_STORAGE = false` in
+  `InjectedScripts.kt` (on by default; helps avoid being logged out after long backgrounding).
+- **Backup rules:** see `app/src/main/res/xml/backup_rules.xml` (Android ≤ 11) and
+  `data_extraction_rules.xml` (Android 12+). They are preconfigured to keep cookies/localStorage/
+  IndexedDB and SharedPreferences across reinstalls or device moves.
 
-## Kiến trúc
+## Architecture
 
-| File | Vai trò |
-|------|---------|
-| `MainActivity.kt` | Cửa sổ edge-to-edge, xử lý insets, tạo WebView, clients (download, file chooser, quyền camera/mic), logic khôi phục phiên. |
-| `InjectedScripts.kt` | JavaScript chèn vào mọi trang từ lúc document-start: theo dõi cuộn/URL/theme và thuật toán khôi phục vị trí cuộn. |
-| `Bridge.kt` | Đầu nhận phía host của giao thức nhỏ giữa JS và app (kiểm tra hợp lệ, chỉ chấp nhận origin arena.ai). |
-| `SessionStore.kt` | Lưu URL cuối cùng và vị trí cuộn theo từng URL (SharedPreferences, ghi có debounce). |
-| `CssColor.kt` | Bộ phân tích màu CSS (hex/rgb/rgba/hsl…) để tô màu thanh. |
-| `OfflinePage.kt` | Trang HTML "Không có kết nối" hiển thị trong WebView. |
+| File | Role |
+|------|------|
+| `MainActivity.kt` | Edge-to-edge window, inset handling, WebView setup, clients (download, file chooser, camera/mic permissions), session-restore logic, connectivity monitoring. |
+| `InjectedScripts.kt` | JavaScript injected into every page at document-start: tracks scroll/URL/theme and the scroll-position restore algorithm. |
+| `Bridge.kt` | Host side of the small JS ↔ app protocol (validates input, only accepts the arena.ai origin). |
+| `SessionStore.kt` | Stores the last URL and per-URL scroll positions (SharedPreferences, debounced writes). |
+| `CssColor.kt` | CSS color parser (hex/rgb/rgba/hsl…) used to color the bars. |
+| `OfflinePage.kt` | The "no connection" HTML page shown inside the WebView. |
 
-**Vì sao dùng container có padding cho insets?** App dùng `WindowCompat.setDecorFitsSystemWindows(window, false)`
-trên API ≥ 30 và tự đệm padding cho container chứa WebView dựa trên `WindowInsetsCompat`
-(system bars + display cutout + IME). Cách này chắc chắn hơn là đệm (padding) trực tiếp lên
-WebView. Trên API 24–29, app dùng chế độ "fit system windows" cổ điển (insets bàn phím
-không đáng tin cậy khi edge-to-edge trên các bản Android cũ), vốn cũng đã tạo vùng an toàn.
+**Why a padded container for insets?** The app uses
+`WindowCompat.setDecorFitsSystemWindows(window, false)` on API ≥ 30 and pads the container that
+holds the WebView itself based on `WindowInsetsCompat` (system bars + display cutout + IME). This is
+more reliable than padding the WebView directly. On API 24–29 the app uses the classic "fit system
+windows" mode (keyboard insets are unreliable when edge-to-edge on older Android), which also
+provides the safe area.
 
-**Khôi phục vị trí cuộn** hoạt động bằng cách: mỗi lần cuộn, JS gửi lên `window.scrollY` cùng
-tối đa 2 vùng cuộn lồng nhau (nhận diện bằng selector CSS + tỉ lệ). Khi mở lại, host gọi
-`window.__arena.restore(...)`; hàm này thử lại trong ~4 giây cho tới khi nội dung (thường
-render bất đồng bộ) đủ dài để cuộn tới đúng chỗ. Việc khôi phục sẽ dừng ngay khi người dùng
-chạm/cuộn.
+**Scroll restore** works by having the injected JS report `window.scrollY` plus up to two nested
+scroll containers (identified by a CSS selector + ratio) on every scroll. On relaunch the host calls
+`window.__arena.restore(...)`; that function retries for ~4 seconds until the (usually
+asynchronously rendered) content is tall enough to scroll to the right spot. Restoring stops as soon
+as the user touches or scrolls.
 
-## Hạn chế đã biết
+## Known limitations
 
-- **Cloudflare:** arena.ai được bảo vệ bởi Cloudflare. Trên thiết bị thật, thử thách
-  Cloudflare có thể xuất hiện và thường tự giải sau khi qua JavaScript challenge. App không
-  can thiệp gì vào trang nên hành vi giống hệt trình duyệt.
-- **Đăng nhập Google/OAuth:** để giữ phiên đăng nhập trong app, các trang đăng nhập Google/Apple
-  (`accounts.google.com`, `consent.google.com`, `myaccount.google.com`, `appleid.apple.com`…)
-  được **giữ trong WebView** thay vì đẩy sang Chrome — vì phiên tạo trong Chrome sẽ **không**
-  dùng chung với app. Tuy nhiên Google đôi khi vẫn chặn đăng nhập trong "embedded browser"
-  (báo "This browser or app may not be secure"). Nếu gặp, hãy đăng nhập bằng email/mật khẩu nếu
-  site hỗ trợ. App đã chuẩn hoá User-Agent giống Chrome để giảm bị chặn.
-  (Danh sách host đăng nhập nằm ở `AUTH_HOSTS` trong `MainActivity.kt`.)
-- Ứng dụng chưa được chạy thử trên thiết bị/emulator trong môi trường build hiện tại (không
-  có system image); phần build và cấu hình manifest đã được kiểm tra tự động.
+- **Cloudflare:** arena.ai is protected by Cloudflare. On a real device a Cloudflare challenge may
+  appear and usually resolves itself after the JavaScript challenge. The app does not interfere with
+  the page, so its behavior is identical to a browser.
+- **Google/OAuth sign-in:** to keep the login session inside the app, the Google/Apple sign-in pages
+  (`accounts.google.com`, `consent.google.com`, `myaccount.google.com`, `appleid.apple.com`…) are
+  **kept inside the WebView** instead of being handed to Chrome — because a session created in Chrome
+  is **not** shared with the app. However, Google sometimes still blocks sign-in inside an "embedded
+  browser" (showing "This browser or app may not be secure"). If that happens, use email/password
+  sign-in if the site supports it. The app normalizes the User-Agent to look like Chrome to reduce
+  being blocked. (The sign-in host list is `AUTH_HOSTS` in `MainActivity.kt`.)
+- The app has **not been run on a real device/emulator** in the current build environment (no system
+  image available); the build and manifest configuration have been verified automatically.
+- This is an unofficial wrapper — it may break whenever the website changes, and it is not supported
+  by Arena.ai.
 
-## Giấy phép
+## License / disclaimer
 
-Dự án chỉ đóng gói website công khai arena.ai để dùng cá nhân. Icon lấy từ
-`apple-touch-icon` của arena.ai; mọi nhãn hiệu thuộc về chủ sở hữu tương ứng.
+This project merely packages the public website arena.ai for personal use. The launcher icon is
+taken from arena.ai's `apple-touch-icon`. All trademarks and content belong to their respective
+owners. This project is unofficial and not affiliated with Arena.ai.
