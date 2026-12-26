@@ -42,10 +42,11 @@ web UI — no address bar, no toolbar, no app dialogs — just the web content, 
 - **Friendly offline page.** When the connection drops, the app retries a few times and then shows a
   "Không có kết nối" (no connection) page in Vietnamese right inside the WebView; it reloads
   automatically when the network comes back.
-- **Reconnects like Chrome.** The app watches the system connectivity. When the network returns (or
-  when you come back to the app after the network changed while it was in the background) it reloads
-  the page so the site reconnects on its own — instead of leaving the page dead or stuck on the
-  site's own error screen until you refresh manually.
+- **Reconnects like Chrome — but only when the connection really dropped.** The app watches the
+  system's actual connectivity (not the app's own, which Android can also throttle just from being
+  backgrounded) and reloads the page after a genuine loss-then-recovery, so the site reconnects on
+  its own instead of being left dead or stuck on its own error screen. Simply switching to another
+  app and back no longer triggers a reload on its own.
 - **External links open in Chrome.** Any link pointing outside arena.ai is handed to Chrome (or the
   default browser) instead of opening in the app. **Sign-in** pages (Google/Apple) stay inside the
   WebView so the login session is kept in the app — see "Sign-in" below.

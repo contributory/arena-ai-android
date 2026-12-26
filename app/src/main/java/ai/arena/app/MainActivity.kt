@@ -21,7 +21,6 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
-import android.os.SystemClock
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -117,8 +116,14 @@ class MainActivity : ComponentActivity(), BridgeHost {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var isPaused = false
-    private var pausedAt = 0L
-    private var networkChangedWhileAway = false
+
+    // Set only by a genuine onLost while backgrounded — i.e. connectivity actually dropped, which
+    // can kill the site's live connection. Merely backgrounding the app can also make Android fire
+    // onLost/onAvailable on the *per-app* default-network callback (background data / Doze network
+    // restrictions), with no real outage; that used to be treated the same as a real drop and caused
+    // a soft reload on every switch to the background. Only a real loss should trigger the recovery
+    // reload, and only via the callback registered below that reflects actual device connectivity.
+    private var networkLostWhileAway = false
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -445,8 +450,13 @@ class MainActivity : ComponentActivity(), BridgeHost {
      * Watches the system connectivity. After a genuine drop (or a Wi-Fi/data handover) the
      * WebView's sockets and the site's live connection can die silently, leaving the page stuck
      * with its own error screen. Chrome recovers because the user hits reload; here we retry for
-     * them: when the network comes back — or when we return to the foreground after the network
-     * changed underneath us — we reload the current page so the site reconnects on its own.
+     * them: when the network comes back after a real loss, we reload the current page so the site
+     * reconnects on its own.
+     *
+     * Registered as a plain capability request (device-wide), not registerDefaultNetworkCallback:
+     * the default-network callback is scoped to this app's uid and also reacts to background data
+     * / Doze restrictions, so it can report onLost/onAvailable purely from backgrounding the app
+     * with no real outage — which used to cause a soft reload on every switch to the background.
      */
     private fun installNetworkMonitoring() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -454,9 +464,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 runOnUiThread {
-                    if (isPaused) {
-                        networkChangedWhileAway = true
-                    } else if ((offlineActive || lastMainFrameError) && isNetworkAvailable()) {
+                    if (!isPaused && (offlineActive || lastMainFrameError) && isNetworkAvailable()) {
                         reloadCurrentPage()
                     }
                 }
@@ -464,17 +472,15 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
             override fun onLost(network: Network) {
                 runOnUiThread {
-                    if (isPaused) networkChangedWhileAway = true
+                    if (isPaused) networkLostWhileAway = true
                 }
             }
         }
-        val registered = runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess ||
-            runCatching {
-                val request = NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build()
-                cm.registerNetworkCallback(request, callback)
-            }.isSuccess
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val registered = runCatching { cm.registerNetworkCallback(request, callback) }.isSuccess ||
+            runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess
         if (registered) networkCallback = callback
     }
 
@@ -499,7 +505,6 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
     override fun onPause() {
         isPaused = true
-        pausedAt = SystemClock.elapsedRealtime()
         persistSession()
         saveNavigationState()
         super.onPause()
@@ -508,15 +513,15 @@ class MainActivity : ComponentActivity(), BridgeHost {
     override fun onResume() {
         super.onResume()
         isPaused = false
-        val away = SystemClock.elapsedRealtime() - pausedAt
-        val changed = networkChangedWhileAway
-        networkChangedWhileAway = false
+        val lostWhileAway = networkLostWhileAway
+        networkLostWhileAway = false
         if ((offlineActive || lastMainFrameError) && isNetworkAvailable()) {
             // The page is known to be broken and the network is back: retry immediately.
             reloadCurrentPage()
-        } else if (changed && away > BACKGROUND_RELOAD_MS && isNetworkAvailable()) {
-            // We were in the background long enough for the site's live connection to die while
-            // the network changed underneath us; reload so it reconnects, the way Chrome would.
+        } else if (lostWhileAway && isNetworkAvailable()) {
+            // Connectivity genuinely dropped and came back while we were backgrounded, which can
+            // have killed the site's live connection; reload so it reconnects, the way Chrome
+            // would. Simply having been in the background is not reason enough on its own.
             reloadCurrentPage()
         }
     }
@@ -1000,7 +1005,6 @@ class MainActivity : ComponentActivity(), BridgeHost {
         const val KEY_WEB_STATE = "web_state"
         const val HISTORY_FILE = "web_history.bundle"
         const val MAX_MAIN_FRAME_RETRIES = 2
-        const val BACKGROUND_RELOAD_MS = 1500L
         const val BACK_LONG_PRESS_MS = 550L
         const val NORMALIZE_USER_AGENT = true
         const val CHROME_PACKAGE = "com.android.chrome"
