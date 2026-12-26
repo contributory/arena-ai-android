@@ -20,5 +20,5 @@ captures/
 __pycache__/
 *.pyc
 
-# Local HTTP download dir (APK được tải lên GitHub Release, không commit)
+# Local HTTP download dir (APK is uploaded to GitHub Releases, not committed)
 /download/

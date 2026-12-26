@@ -40,8 +40,8 @@ web UI — no address bar, no toolbar, no app dialogs — just the web content, 
   (`getComputedStyle(body)`) and `theme-color` to paint the status/navigation bar background, and
   flips the bar icon color (light/dark) for readability, adapting to the page's light/dark theme.
 - **Friendly offline page.** When the connection drops, the app retries a few times and then shows a
-  "Không có kết nối" (no connection) page in Vietnamese right inside the WebView; it reloads
-  automatically when the network comes back.
+  "No connection" page right inside the WebView; it reloads automatically when the network comes
+  back.
 - **Reconnects like Chrome — but only when the connection really dropped.** The app watches the
   system's actual connectivity (not the app's own, which Android can also throttle just from being
   backgrounded) and reloads the page after a genuine loss-then-recovery, so the site reconnects on

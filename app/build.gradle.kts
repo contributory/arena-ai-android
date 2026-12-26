@@ -6,17 +6,17 @@ plugins {
 }
 
 /**
- * Đọc file `.env` ở thư mục gốc dự án (định dạng KEY=VALUE, hỗ trợ `#` comment và
- * dấu nháy bao quanh giá trị). Đây là nơi lưu thông tin ký release và thông tin app.
+ * Reads the `.env` file at the project root (KEY=VALUE format, supports `#` comments
+ * and values wrapped in quotes). This is where the release-signing and app info live.
  *
- * Ví dụ:
+ * Example:
  *   APP_ID=ai.arena.app
  *   KEYSTORE_FILE=release.jks
  *   KEYSTORE_PASSWORD=...
  *   KEY_ALIAS=arena
  *   KEY_PASSWORD=...
  *
- * Không có `.env` thì release build sẽ không ký (dùng APK debug để chạy thử).
+ * Without a `.env`, the release build is left unsigned (use the debug build to try it).
  */
 fun loadEnvFile(file: File): Map<String, String> {
     if (!file.exists()) return emptyMap()
@@ -51,7 +51,7 @@ fun envPath(value: String): File {
 val hasSigningInfo: Boolean =
     env["KEYSTORE_FILE"] != null && env["KEYSTORE_PASSWORD"] != null && env["KEY_ALIAS"] != null
 
-// Tương thích ngược: nếu chỉ có `keystore.properties` (cách cũ) thì vẫn dùng được.
+// Backward compatible: still works if only `keystore.properties` (the old way) is present.
 val legacyKeystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
     if (file.exists()) file.inputStream().use { load(it) }

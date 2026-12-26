@@ -8,7 +8,7 @@ object OfflinePage {
 
     fun html(): String = """
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -41,9 +41,9 @@ object OfflinePage {
 </head>
 <body>
   <div class="box">
-    <h1>Không có kết nối</h1>
-    <p>Không thể tải arena.ai. Hãy kiểm tra kết nối mạng rồi thử lại.</p>
-    <a class="retry" href="https://arena.ai/">Thử lại</a>
+    <h1>No connection</h1>
+    <p>Could not load arena.ai. Check your network connection and try again.</p>
+    <a class="retry" href="https://arena.ai/">Try again</a>
   </div>
 <script>
   window.addEventListener('online', function () { location.replace('https://arena.ai/'); });
