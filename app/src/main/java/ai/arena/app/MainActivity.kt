@@ -184,9 +184,9 @@ class MainActivity : ComponentActivity(), BridgeHost {
 
         // Restore the full back/forward history (not just the last URL) so the system back
         // button keeps walking the site's real pages across app restarts instead of stopping
-        // at a single frozen page from the previous session.
-        val savedWebState = savedInstanceState?.getBundle(KEY_WEB_STATE)
-            ?: restoreNavigationState()
+        // at a single frozen page from the previous session. Always read from the private file
+        // (see onSaveInstanceState for why the history never travels through savedInstanceState).
+        val savedWebState = restoreNavigationState()
         val restoredState = savedWebState?.let { runCatching { webView.restoreState(it) }.getOrNull() }
         if (restoredState == null) {
             webView.loadUrl(initialUrl())
@@ -624,12 +624,19 @@ class MainActivity : ComponentActivity(), BridgeHost {
         }
     }
 
+    /**
+     * Intentionally does NOT put the WebView's navigation state into [outState]: the system
+     * delivers that Bundle to the OS process over Binder (notably right when the Overview /
+     * recent-apps screen is opened), and WebView's saveState() can easily hold enough page data
+     * to exceed the ~1MB Binder transaction limit, crashing the app with
+     * TransactionTooLargeException the moment multitasking is opened. The history is already
+     * persisted to a private file in [saveNavigationState] (called from onPause, which always
+     * runs before this), and restored from there in onCreate — so nothing is lost by leaving
+     * outState alone here.
+     */
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         persistSession()
-        val webState = Bundle()
-        runCatching { webView.saveState(webState) }
-        outState.putBundle(KEY_WEB_STATE, webState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1002,7 +1009,6 @@ class MainActivity : ComponentActivity(), BridgeHost {
         const val BASE_URL = "https://arena.ai/"
         const val BRIDGE_NAME = "ArenaHost"
         const val LEGACY_BRIDGE_NAME = "ArenaNative"
-        const val KEY_WEB_STATE = "web_state"
         const val HISTORY_FILE = "web_history.bundle"
         const val MAX_MAIN_FRAME_RETRIES = 2
         const val BACK_LONG_PRESS_MS = 550L
