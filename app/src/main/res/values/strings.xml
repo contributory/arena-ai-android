@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Arena</string>
+
+    <!-- Built-in offline page, shown only when the app itself cannot reach arena.ai at all
+         (DNS/connect failure). Android picks the matching values-<locale>/strings.xml
+         automatically, so this follows the device language like the rest of the system UI;
+         it falls back to English (this file) for any language without its own translation. -->
+    <string name="offline_title">No connection</string>
+    <string name="offline_message">Could not load arena.ai. Check your network connection and try again.</string>
+    <string name="offline_retry">Try again</string>
 </resources>

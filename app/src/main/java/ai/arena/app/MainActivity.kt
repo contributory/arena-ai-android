@@ -874,7 +874,7 @@ class MainActivity : ComponentActivity(), BridgeHost {
         offlineActive = true
         mainFrameRetries = 0
         runCatching {
-            webView.loadDataWithBaseURL(BASE_URL, OfflinePage.html(), "text/html", "utf-8", BASE_URL)
+            webView.loadDataWithBaseURL(BASE_URL, OfflinePage.html(this), "text/html", "utf-8", BASE_URL)
         }
     }
 

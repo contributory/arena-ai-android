@@ -1,14 +1,28 @@
 package ai.arena.app
 
+import android.content.Context
+import android.text.Html
+
 /**
  * Last-resort page rendered when the site cannot be reached at all.
  * It is plain HTML inside the WebView, so the app still shows nothing but web content.
+ *
+ * Its text comes from Android string resources (res/values and res/values-xx/strings.xml),
+ * so it follows the device's language the same way the rest of the system UI does, not a
+ * language hardcoded in the app. Add a values-LOCALE/strings.xml to support more languages;
+ * anything without one falls back to the English default in values/strings.xml.
  */
 object OfflinePage {
 
-    fun html(): String = """
+    fun html(context: Context): String {
+        val locale = context.resources.configuration.locales.get(0)
+        val htmlLang = locale.toLanguageTag()
+        val title = escape(context.getString(R.string.offline_title))
+        val message = escape(context.getString(R.string.offline_message))
+        val retry = escape(context.getString(R.string.offline_retry))
+        return """
 <!DOCTYPE html>
-<html lang="en">
+<html lang="$htmlLang">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -41,14 +55,19 @@ object OfflinePage {
 </head>
 <body>
   <div class="box">
-    <h1>No connection</h1>
-    <p>Could not load arena.ai. Check your network connection and try again.</p>
-    <a class="retry" href="https://arena.ai/">Try again</a>
+    <h1>$title</h1>
+    <p>$message</p>
+    <a class="retry" href="https://arena.ai/">$retry</a>
   </div>
 <script>
   window.addEventListener('online', function () { location.replace('https://arena.ai/'); });
 </script>
 </body>
 </html>
-    """.trimIndent()
+        """.trimIndent()
+    }
+
+    /** Escapes a resource string for safe inclusion in the inline HTML above. */
+    private fun escape(value: String): String =
+        Html.escapeHtml(value)
 }

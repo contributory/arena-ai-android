@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_title">Không có kết nối</string>
+    <string name="offline_message">Không thể tải arena.ai. Hãy kiểm tra kết nối mạng rồi thử lại.</string>
+    <string name="offline_retry">Thử lại</string>
+</resources>
